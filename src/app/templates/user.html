@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>User</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <p><a href="{{ url_for('index') }}">&larr; Back to users</a></p>
+    <h1 id="greeting">Loading...</h1>
+
+    <script>
+        async function loadUser() {
+            const heading = document.getElementById("greeting");
+            const userId = {{ user_id }};
+            try {
+                const response = await fetch(`/users/${userId}/`);
+                if (!response.ok) {
+                    heading.textContent = "User not found.";
+                    return;
+                }
+                const user = await response.json();
+                const luckyNumber = Math.floor(Math.random() * 100) + 1;
+                heading.textContent = `Hello ${user.name}! Your lucky number is ${luckyNumber}.`;
+            } catch (err) {
+                heading.textContent = "Failed to load user.";
+            }
+        }
+
+        loadUser();
+    </script>
+</body>
+</html>
