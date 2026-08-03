@@ -2,6 +2,7 @@ from flask import Blueprint, jsonify, request
 from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 
+from app.api.rest.validation import validation_error_response
 from app.database import db
 from app.models import User
 from app.schemas import UserCreate, UserRead
@@ -15,7 +16,7 @@ def users_collection():
         try:
             payload = UserCreate(**request.form.to_dict())
         except ValidationError as exc:
-            return jsonify({"error": exc.errors(include_url=False)}), 400
+            return validation_error_response(exc)
 
         try:
             user = User.create_user(payload.name, payload.email)

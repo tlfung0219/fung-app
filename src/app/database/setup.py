@@ -15,8 +15,12 @@ def init_db(app):
 
 
 def seed_db(app):
-    """Insert a few sample users. Skips seeding if the table isn't empty."""
+    """Insert a few sample users, each with a funded account.
+
+    Skips seeding if the users table isn't empty.
+    """
     from app.models import User
+    from app.services import open_account
 
     with app.app_context():
         if User.query.first() is not None:
@@ -27,7 +31,8 @@ def seed_db(app):
             ("Bob", "bob@example.com"),
             ("Carol", "carol@example.com"),
         ]:
-            User.create_user(name, email)
+            user = User.create_user(name, email)
+            open_account(user_id=user.id, name="Checking")
 
 
 def reset_db(app):

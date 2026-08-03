@@ -1,15 +1,3 @@
-import pytest
-
-from app import create_app
-
-
-@pytest.fixture
-def client():
-    app = create_app({"SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:"})
-    app.config["TESTING"] = True
-    return app.test_client()
-
-
 def test_list_users_empty(client):
     response = client.get("/users/")
     assert response.status_code == 200

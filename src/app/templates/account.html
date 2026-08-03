@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+
+{% block title %}Account{% endblock %}
+
+{% block breadcrumb %}
+    <p><a id="back-link" href="{{ url_for('index') }}">&larr; Back to users</a></p>
+{% endblock %}
+
+{% block content %}
+    <h1 id="account-name">Loading...</h1>
+    <p class="balance"><span id="account-balance"></span></p>
+    <p class="balance-note" id="pending-summary" hidden></p>
+
+    <section id="send-section" hidden>
+        <h2>Send money</h2>
+
+        <form id="send-form">
+            <select name="recipient_account_id" id="recipient-select" required>
+                <option value="">Loading accounts...</option>
+            </select>
+            <input type="text" name="amount" inputmode="decimal" placeholder="Amount"
+                   pattern="\d+(\.\d{1,2})?" title="Amount, up to 2 decimal places" required>
+            <input type="text" name="memo" placeholder="Memo (optional)" maxlength="200">
+            <button type="submit">Send</button>
+        </form>
+        <p class="hint">
+            The amount leaves your balance straight away and is held until you mark
+            the transaction completed or failed below.
+        </p>
+        <p class="error" id="send-error" hidden></p>
+    </section>
+
+    <section>
+        <h2>Transactions</h2>
+        <p class="hint">
+            Money you receive only lands when the <em>sender</em> marks the transaction
+            completed, so incoming pending amounts can't be spent. Marking one failed
+            returns the held money to the sender.
+        </p>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>ID</th>
+                    <th>Direction</th>
+                    <th>Counterparty</th>
+                    <th>Memo</th>
+                    <th class="numeric">Amount</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                </tr>
+            </thead>
+            <tbody id="transfers-table-body">
+                <tr><td colspan="7">Loading...</td></tr>
+            </tbody>
+        </table>
+        <p class="error" id="status-error" hidden></p>
+    </section>
+{% endblock %}
+
+{% block scripts %}
+    <script>
+        const accountId = {{ account_id }};
+        const nameHeading = document.getElementById("account-name");
+        const balanceEl = document.getElementById("account-balance");
+        const pendingSummary = document.getElementById("pending-summary");
+        const sendSection = document.getElementById("send-section");
+        const sendForm = document.getElementById("send-form");
+        const sendError = document.getElementById("send-error");
+        const recipientSelect = document.getElementById("recipient-select");
+        const transfersBody = document.getElementById("transfers-table-body");
+        const statusError = document.getElementById("status-error");
+
+        let account = null;
+
+        async function loadAccount() {
+            const response = await fetch(`/accounts/${accountId}/`);
+            if (!response.ok) {
+                nameHeading.textContent = "Account not found.";
+                return null;
+            }
+            account = await response.json();
+
+            nameHeading.textContent = account.name;
+            balanceEl.textContent = formatMoney(account.balance, account.currency);
+
+            const notes = [];
+            if (account.pending_outgoing_minor > 0) {
+                notes.push(`${formatMoney(account.pending_outgoing, account.currency)} held for transactions you sent`);
+            }
+            if (account.pending_incoming_minor > 0) {
+                notes.push(`${formatMoney(account.pending_incoming, account.currency)} incoming and not yet available to send`);
+            }
+            pendingSummary.textContent = notes.join(" · ");
+            pendingSummary.hidden = notes.length === 0;
+
+            if (account.user_id !== null) {
+                const back = document.getElementById("back-link");
+                back.href = `/user/${account.user_id}`;
+                back.textContent = "← Back to user";
+                sendSection.hidden = false;
+            }
+            return account;
+        }
+
+        /* Only accounts that can actually receive from this one: user-owned,
+           same currency, not this account. */
+        async function loadRecipients() {
+            const response = await fetch("/accounts/");
+            const accounts = await response.json();
+            const eligible = accounts.filter(other =>
+                other.id !== account.id &&
+                other.user_id !== null &&
+                other.currency === account.currency
+            );
+
+            if (eligible.length === 0) {
+                recipientSelect.innerHTML = "<option value=\"\">No eligible accounts</option>";
+                recipientSelect.disabled = true;
+                return;
+            }
+
+            recipientSelect.disabled = false;
+            recipientSelect.innerHTML =
+                "<option value=\"\">Send to...</option>" +
+                eligible.map(other =>
+                    `<option value="${other.id}">#${escapeHtml(other.id)} ${escapeHtml(other.name)}</option>`
+                ).join("");
+        }
+
+        function statusCell(transfer, isSender) {
+            /* The dropdown is the sender's control only, and only while pending. */
+            if (isSender && transfer.status === "pending") {
+                return `
+                    <select class="status-select" data-transfer-id="${transfer.id}">
+                        <option value="pending" selected>Pending</option>
+                        <option value="completed">Completed</option>
+                        <option value="failed">Failed</option>
+                    </select>
+                `;
+            }
+            return `<span class="badge badge-${escapeHtml(transfer.status)}">${escapeHtml(transfer.status)}</span>`;
+        }
+
+        async function loadTransfers() {
+            const response = await fetch(`/transfers/?account_id=${accountId}`);
+            if (!response.ok) {
+                transfersBody.innerHTML = "<tr><td colspan=\"7\">Failed to load transactions.</td></tr>";
+                return;
+            }
+            const transfers = await response.json();
+
+            if (transfers.length === 0) {
+                transfersBody.innerHTML = "<tr><td colspan=\"7\">No transactions yet.</td></tr>";
+                return;
+            }
+
+            transfersBody.innerHTML = transfers.map(transfer => {
+                const isSender = transfer.sender_account_id === accountId;
+                const counterparty = isSender
+                    ? `#${transfer.recipient_account_id} ${transfer.recipient_name}`
+                    : `#${transfer.sender_account_id} ${transfer.sender_name}`;
+                const sign = isSender ? "−" : "+";
+                return `
+                    <tr>
+                        <td>${escapeHtml(transfer.id)}</td>
+                        <td>${isSender ? "Sent" : "Received"}</td>
+                        <td>${escapeHtml(counterparty)}</td>
+                        <td>${escapeHtml(transfer.memo || "")}</td>
+                        <td class="numeric">${sign}${escapeHtml(transfer.amount)} ${escapeHtml(transfer.currency)}</td>
+                        <td>${statusCell(transfer, isSender)}</td>
+                        <td>${escapeHtml(transfer.created_at)}</td>
+                    </tr>
+                `;
+            }).join("");
+        }
+
+        async function refresh() {
+            await loadAccount();
+            await Promise.all([loadTransfers(), loadRecipients()]);
+        }
+
+        transfersBody.addEventListener("change", async (event) => {
+            const select = event.target.closest(".status-select");
+            if (!select || select.value === "pending") {
+                return;
+            }
+
+            showError(statusError, "");
+            select.disabled = true;
+            const body = new FormData();
+            body.append("status", select.value);
+            body.append("actor_account_id", accountId);
+
+            const response = await fetch(`/transfers/${select.dataset.transferId}/status/`, {
+                method: "POST",
+                body,
+            });
+            if (!response.ok) {
+                showError(statusError, await errorMessage(response));
+                select.value = "pending";
+                select.disabled = false;
+                return;
+            }
+            refresh();
+        });
+
+        sendForm.addEventListener("submit", async (event) => {
+            event.preventDefault();
+            showError(sendError, "");
+
+            const body = new FormData(sendForm);
+            body.append("sender_account_id", accountId);
+
+            const response = await fetch("/transfers/", { method: "POST", body });
+            if (!response.ok) {
+                showError(sendError, await errorMessage(response));
+                return;
+            }
+            sendForm.reset();
+            refresh();
+        });
+
+        (async () => {
+            if (await loadAccount()) {
+                loadTransfers();
+                loadRecipients();
+            } else {
+                transfersBody.innerHTML = "";
+            }
+        })();
+    </script>
+{% endblock %}
