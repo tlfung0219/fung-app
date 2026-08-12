@@ -6,7 +6,7 @@ from flask_admin.theme import Bootstrap4Theme
 from app.api.rest import register_routes
 from app.database import db
 from app.database.setup import init_db
-from app.models import User
+from app.models import Account, LedgerEntry, Transfer, User
 
 
 def create_app(config_overrides=None):
@@ -31,7 +31,14 @@ def create_app(config_overrides=None):
     def user_page(user_id):
         return render_template("user.html", user_id=user_id)
 
+    @app.route("/accounts")
+    def accounts_page():
+        return render_template("accounts.html")
+
     admin = Admin(app, name="Admin", theme=Bootstrap4Theme())
     admin.add_view(ModelView(User, db))
+    admin.add_view(ModelView(Account, db))
+    admin.add_view(ModelView(Transfer, db))
+    admin.add_view(ModelView(LedgerEntry, db))
 
     return app

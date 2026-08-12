@@ -9,10 +9,31 @@
     <p><a href="{{ url_for('index') }}">&larr; Back to users</a></p>
     <h1 id="greeting">Loading...</h1>
 
+    <h2>Accounts</h2>
+
+    <form id="account-form">
+        <input type="text" name="name" placeholder="Account name" required>
+        <input type="number" name="initial_balance_cents" placeholder="Initial balance (cents)" min="0">
+        <button type="submit">Add Account</button>
+    </form>
+
+    <div id="accounts-container">Loading...</div>
+
     <script>
+        function escapeHtml(value) {
+            const div = document.createElement("div");
+            div.textContent = value;
+            return div.innerHTML;
+        }
+
+        function formatCents(cents) {
+            return `$${(cents / 100).toFixed(2)}`;
+        }
+
+        const userId = {{ user_id }};
+
         async function loadUser() {
             const heading = document.getElementById("greeting");
-            const userId = {{ user_id }};
             try {
                 const response = await fetch(`/users/${userId}/`);
                 if (!response.ok) {
@@ -21,13 +42,118 @@
                 }
                 const user = await response.json();
                 const luckyNumber = Math.floor(Math.random() * 100) + 1;
-                heading.textContent = `Hello ${user.name}! Your lucky number is ${luckyNumber}.`;
+                heading.textContent = `${user.name}`;
             } catch (err) {
                 heading.textContent = "Failed to load user.";
             }
         }
 
+        async function loadAccounts() {
+            const container = document.getElementById("accounts-container");
+            try {
+                const [userAccountsResponse, allAccountsResponse] = await Promise.all([
+                    fetch(`/users/${userId}/accounts/`),
+                    fetch("/accounts/"),
+                ]);
+                const userAccounts = await userAccountsResponse.json();
+                const allAccounts = await allAccountsResponse.json();
+
+                if (userAccounts.length === 0) {
+                    container.innerHTML = "<p>No accounts yet.</p>";
+                    return;
+                }
+
+                const sections = await Promise.all(userAccounts.map(async (account) => {
+                    const transfersResponse = await fetch(`/accounts/${account.id}/transfers/`);
+                    const transfers = await transfersResponse.json();
+
+                    const transferRows = transfers.length === 0
+                        ? "<tr><td colspan=\"4\">No transfers yet.</td></tr>"
+                        : transfers.map(transfer => `
+                            <tr>
+                                <td>${escapeHtml(transfer.id)}</td>
+                                <td>${escapeHtml(transfer.from_account_name)}</td>
+                                <td>${escapeHtml(transfer.to_account_name)}</td>
+                                <td>${escapeHtml(formatCents(transfer.amount_cents))}</td>
+                            </tr>
+                        `).join("");
+
+                    const toOptions = allAccounts
+                        .filter(other => other.id !== account.id)
+                        .map(other =>
+                            `<option value="${other.id}">#${other.id} - ${escapeHtml(other.name)} (${escapeHtml(formatCents(other.balance_cents))})</option>`
+                        ).join("");
+
+                    return `
+                        <div class="account-block">
+                            <h3>${escapeHtml(account.name)} (#${escapeHtml(account.id)}) &mdash; ${escapeHtml(formatCents(account.balance_cents))}</h3>
+
+                            <form class="transfer-form" data-from-account-id="${account.id}">
+                                <select name="to_account_id" required>
+                                    <option value="" disabled selected>Transfer to&hellip;</option>
+                                    ${toOptions}
+                                </select>
+                                <input type="number" name="amount" placeholder="Amount ($)" min="0.01" step="0.01" required>
+                                <button type="submit">Send</button>
+                            </form>
+                            <p class="transfer-status"></p>
+
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Transfer ID</th>
+                                        <th>From</th>
+                                        <th>To</th>
+                                        <th>Amount</th>
+                                    </tr>
+                                </thead>
+                                <tbody>${transferRows}</tbody>
+                            </table>
+                        </div>
+                    `;
+                }));
+
+                container.innerHTML = sections.join("");
+            } catch (err) {
+                container.innerHTML = "<p>Failed to load accounts.</p>";
+            }
+        }
+
+        document.getElementById("account-form").addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const form = event.target;
+            await fetch(`/users/${userId}/accounts/`, { method: "POST", body: new FormData(form) });
+            form.reset();
+            loadAccounts();
+        });
+
+        document.getElementById("accounts-container").addEventListener("submit", async (event) => {
+            const form = event.target.closest("form.transfer-form");
+            if (!form) return;
+            event.preventDefault();
+
+            const statusEl = form.nextElementSibling;
+            statusEl.textContent = "";
+
+            const formData = new FormData(form);
+            formData.set("from_account_id", form.dataset.fromAccountId);
+            const dollars = parseFloat(formData.get("amount"));
+            formData.delete("amount");
+            formData.set("amount_cents", Math.round(dollars * 100));
+
+            const response = await fetch("/transfers/", { method: "POST", body: formData });
+            const body = await response.json();
+
+            if (!response.ok) {
+                statusEl.textContent = `Error: ${JSON.stringify(body.error)}`;
+                return;
+            }
+
+            loadAccounts();
+        });
+
         loadUser();
+        loadAccounts();
     </script>
 </body>
 </html>

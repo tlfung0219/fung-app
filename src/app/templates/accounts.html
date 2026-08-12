@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Accounts</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    <p><a href="{{ url_for('index') }}">&larr; Back to users</a></p>
+    <h1>Accounts</h1>
+
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>User ID</th>
+                <th>Name</th>
+                <th>Balance</th>
+                <th>Created At</th>
+            </tr>
+        </thead>
+        <tbody id="accounts-table-body">
+            <tr>
+                <td colspan="5">Loading...</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h1>Transfer</h1>
+
+    <form id="transfer-form">
+        <select name="from_account_id" required>
+            <option value="" disabled selected>From account</option>
+        </select>
+        <select name="to_account_id" required>
+            <option value="" disabled selected>To account</option>
+        </select>
+        <input type="number" name="amount" placeholder="Amount ($)" min="0.01" step="0.01" required>
+        <button type="submit">Send</button>
+    </form>
+    <p id="transfer-status"></p>
+
+    <h1>Recent Transfers</h1>
+
+    <table>
+        <thead>
+            <tr>
+                <th>ID</th>
+                <th>From</th>
+                <th>To</th>
+                <th>Amount</th>
+                <th>Created At</th>
+            </tr>
+        </thead>
+        <tbody id="transfers-table-body">
+            <tr>
+                <td colspan="5">Loading...</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <script>
+        function escapeHtml(value) {
+            const div = document.createElement("div");
+            div.textContent = value;
+            return div.innerHTML;
+        }
+
+        function formatCents(cents) {
+            return `$${(cents / 100).toFixed(2)}`;
+        }
+
+        async function loadAccounts() {
+            const tbody = document.getElementById("accounts-table-body");
+            const fromSelect = document.querySelector("select[name=from_account_id]");
+            const toSelect = document.querySelector("select[name=to_account_id]");
+
+            try {
+                const response = await fetch("/accounts/");
+                const accounts = await response.json();
+
+                if (accounts.length === 0) {
+                    tbody.innerHTML = "<tr><td colspan=\"5\">No accounts yet.</td></tr>";
+                } else {
+                    tbody.innerHTML = accounts.map(account => `
+                        <tr>
+                            <td>${escapeHtml(account.id)}</td>
+                            <td>${escapeHtml(account.user_id)}</td>
+                            <td>${escapeHtml(account.name)}</td>
+                            <td>${escapeHtml(formatCents(account.balance_cents))}</td>
+                            <td>${escapeHtml(account.created_at)}</td>
+                        </tr>
+                    `).join("");
+                }
+
+                const options = accounts.map(account =>
+                    `<option value="${account.id}">#${account.id} - ${escapeHtml(account.name)} (${escapeHtml(formatCents(account.balance_cents))})</option>`
+                ).join("");
+                fromSelect.innerHTML = '<option value="" disabled selected>From account</option>' + options;
+                toSelect.innerHTML = '<option value="" disabled selected>To account</option>' + options;
+            } catch (err) {
+                tbody.innerHTML = "<tr><td colspan=\"5\">Failed to load accounts.</td></tr>";
+            }
+        }
+
+        async function loadTransfers() {
+            const tbody = document.getElementById("transfers-table-body");
+            try {
+                const response = await fetch("/transfers/");
+                const transfers = await response.json();
+
+                if (transfers.length === 0) {
+                    tbody.innerHTML = "<tr><td colspan=\"5\">No transfers yet.</td></tr>";
+                    return;
+                }
+
+                tbody.innerHTML = transfers.map(transfer => `
+                    <tr>
+                        <td>${escapeHtml(transfer.id)}</td>
+                        <td>${escapeHtml(transfer.from_account_name)}</td>
+                        <td>${escapeHtml(transfer.to_account_name)}</td>
+                        <td>${escapeHtml(formatCents(transfer.amount_cents))}</td>
+                        <td>${escapeHtml(transfer.created_at)}</td>
+                    </tr>
+                `).join("");
+            } catch (err) {
+                tbody.innerHTML = "<tr><td colspan=\"5\">Failed to load transfers.</td></tr>";
+            }
+        }
+
+        document.getElementById("transfer-form").addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const form = event.target;
+            const status = document.getElementById("transfer-status");
+            status.textContent = "";
+
+            const formData = new FormData(form);
+            const dollars = parseFloat(formData.get("amount"));
+            formData.delete("amount");
+            formData.set("amount_cents", Math.round(dollars * 100));
+
+            const response = await fetch("/transfers/", { method: "POST", body: formData });
+            const body = await response.json();
+
+            if (!response.ok) {
+                status.textContent = `Error: ${JSON.stringify(body.error)}`;
+                return;
+            }
+
+            form.reset();
+            loadAccounts();
+            loadTransfers();
+        });
+
+        loadAccounts();
+        loadTransfers();
+    </script>
+</body>
+</html>
